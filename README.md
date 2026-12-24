@@ -22,9 +22,9 @@ Tested on one Cosmo (SSD2092 panel, Debian 13, GNOME 48.7, kernel
 
 - the monitor works as an extended GNOME desktop, no transfer errors
 - the Pi appears about 17 s after plugging in
+- after a reboot with the Pi attached the desktop comes up on the monitor by itself
 
-Not tested yet: automatic start after a reboot and replug, 1920x1080,
-sleep with the display attached, power draw.
+Not tested yet: replugging with the installed version, 1920x1080, sleep with the display attached, power draw.
 
 Limits: 1920x1080 is the practical maximum. The Cosmo ports are USB 2.0, so it
 suits documents and terminals, not video. The GUD author
@@ -78,7 +78,7 @@ The kernel needs `CONFIG_USB`, `CONFIG_DRM_KMS_HELPER`,
 |---|---|
 | `/lib/modules/<release>/updates/gud.ko` | fixed driver |
 | `/etc/udev/rules.d/87-cosmo-usb-display.rules` | starts the helper when the Pi appears |
-| `/usr/local/sbin/cosmo-usb-display` | makes GNOME list the monitor, sets its scale |
+| `/usr/local/sbin/cosmo-usb-display` | makes GNOME list the monitor, sets its scale, keeps the saved scale of the built-in screen |
 | `/etc/default/cosmo-usb-display` | default scale; settings saved in GNOME win |
 
 If the monitor stays off: `journalctl -b -u 'cosmo-usb-display@*'` and

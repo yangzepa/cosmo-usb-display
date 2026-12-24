@@ -6,8 +6,8 @@ usage: cosmo-usb-display card3      (root, started by udev through systemd)
 mutter opens the new DRM device but may not list its monitor until the
 connector goes away and comes back. If the monitor is missing, force the
 connector off for a moment, then let it be detected again. After that set the
-scale from /etc/default/cosmo-usb-display, unless the user has saved a
-display configuration for this monitor.
+scale from /etc/default/cosmo-usb-display and put back the saved scale of the
+built-in screen, unless the user has saved a configuration for this monitor.
 """
 import glob
 import os
@@ -15,6 +15,7 @@ import pwd
 import subprocess
 import sys
 import time
+import xml.etree.ElementTree as ET
 
 CONF = "/etc/default/cosmo-usb-display"
 MUTTER = "org.gnome.Mutter.DisplayConfig"
@@ -63,6 +64,21 @@ def as_user(uid, *args):
     return r.returncode
 
 
+def saved_single_scales(text):
+    """{connector: scale} from the saved one-monitor configurations."""
+    try:
+        root = ET.fromstring(text)
+    except ET.ParseError:
+        return {}
+    scales = {}
+    for conf in root.iter("configuration"):
+        lms = conf.findall("logicalmonitor")
+        if len(lms) == 1 and len(lms[0].findall("monitor")) == 1:
+            name = lms[0].findtext("monitor/monitorspec/connector")
+            scales[name] = float(lms[0].findtext("scale", "1"))
+    return scales
+
+
 def session_main(cmd, connector, scale=None):
     from gi.repository import Gio, GLib
     bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
@@ -87,24 +103,30 @@ def session_main(cmd, connector, scale=None):
        f"<vendor>{vendor}</vendor>" in saved:
         print("saved display settings found, scale left alone")
         return 0
-    want = float(scale)
-    if len(logical) != 2 or any(len(lm[5]) != 1 for lm in logical):
+    if len(logical) != 2 or any(len(lm[5]) != 1 or lm[3] % 2 for lm in logical):
         return 0
-    out = []
-    for x, y, cur, transform, primary, mons, _ in logical:
+    # GNOME picks a new scale for the built-in screen too: keep the saved one.
+    want = {connector: float(scale)}
+    for name, value in saved_single_scales(saved).items():
+        if name != connector:
+            want[name] = value
+    out, width, changed = [], {}, False
+    for lm in sorted(logical):                  # left to right
+        x, y, cur, transform, primary, mons, _ = lm
         name = mons[0][0]
         mode = next(m for m in spec[name][1] if m[6].get("is-current"))
-        if name == connector:
-            if abs(cur - want) < 0.01 or \
-               not any(abs(s - want) < 0.01 for s in mode[5]):
-                return 0
-            if x == 0:                          # not to the right: keep it
-                return 0
-            cur = want
-        out.append((x, y, cur, transform, primary, [(name, mode[0], {})]))
+        new = next((s for s in mode[5]
+                    if abs(s - want.get(name, cur)) < 0.01), cur)
+        changed |= abs(new - cur) > 0.01
+        # right of the other one: follow its new width
+        x = width.get(x, x)
+        width[lm[0] + round(mode[1] / cur)] = x + round(mode[1] / new)
+        out.append((x, y, new, transform, primary, [(name, mode[0], {})]))
+    if not changed:
+        return 0
     call("ApplyMonitorsConfig",
          GLib.Variant("(uua(iiduba(ssa{sv}))a{sv})", (serial, 1, out, {})))
-    print(f"{connector}: scale {want:g}")
+    print("scales:", ", ".join(f"{o[5][0][0]} {o[2]:g}" for o in out))
     return 0
 
 
