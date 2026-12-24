@@ -1,0 +1,3 @@
+# Scale for a newly plugged USB display. Empty: let GNOME choose.
+# A configuration saved in GNOME Settings wins over this.
+SCALE=1

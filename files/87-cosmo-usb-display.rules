@@ -1,0 +1,2 @@
+# A GUD USB display (Raspberry Pi Zero adapter) appeared as a DRM card.
+ACTION=="add", SUBSYSTEM=="drm", KERNEL=="card[0-9]", DRIVERS=="gud", TAG+="systemd", ENV{SYSTEMD_WANTS}+="cosmo-usb-display@%k.service"

@@ -1,0 +1,154 @@
+#!/usr/bin/python3 -I
+"""Bring up a GUD USB display in GNOME after it is plugged in.
+
+usage: cosmo-usb-display card3      (root, started by udev through systemd)
+
+mutter opens the new DRM device but may not list its monitor until the
+connector goes away and comes back. If the monitor is missing, force the
+connector off for a moment, then let it be detected again. After that set the
+scale from /etc/default/cosmo-usb-display, unless the user has saved a
+display configuration for this monitor.
+"""
+import glob
+import os
+import pwd
+import subprocess
+import sys
+import time
+
+CONF = "/etc/default/cosmo-usb-display"
+MUTTER = "org.gnome.Mutter.DisplayConfig"
+
+
+def log(*args):
+    print(*args, flush=True)
+
+
+def read(path):
+    try:
+        with open(path) as f:
+            return f.read().strip()
+    except OSError:
+        return ""
+
+
+def session_user():
+    """uid of the active graphical session on seat0, or None."""
+    def show(*args):
+        return subprocess.run(["loginctl", *args], capture_output=True,
+                              text=True).stdout.strip()
+    sid = show("show-seat", "seat0", "-p", "ActiveSession", "--value")
+    if not sid or show("show-session", sid, "-p", "Class", "--value") != "user":
+        return None
+    uid = show("show-session", sid, "-p", "User", "--value")
+    return int(uid) if uid.isdigit() else None
+
+
+def as_user(uid, *args):
+    """Run this script's session half as the desktop user."""
+    user = pwd.getpwuid(uid)
+    run = f"/run/user/{uid}"
+    env = {"PATH": "/usr/bin:/bin", "HOME": user.pw_dir,
+           "XDG_RUNTIME_DIR": run,
+           "DBUS_SESSION_BUS_ADDRESS": f"unix:path={run}/bus"}
+    try:
+        r = subprocess.run(["/usr/bin/python3", "-I", os.path.realpath(__file__),
+                            *args], env=env, user=uid, group=user.pw_gid,
+                           extra_groups=[], capture_output=True, text=True,
+                           timeout=15)
+    except subprocess.TimeoutExpired:
+        return 3
+    if r.stdout.strip() or (r.returncode > 1 and r.stderr.strip()):
+        log(r.stdout.strip(), r.stderr.strip()[-300:])
+    return r.returncode
+
+
+def session_main(cmd, connector, scale=None):
+    from gi.repository import Gio, GLib
+    bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+
+    def call(method, args=None):
+        return bus.call_sync(MUTTER, "/org/gnome/Mutter/DisplayConfig", MUTTER,
+                             method, args, None, 0, 10000, None)
+    try:
+        serial, monitors, logical, _ = call("GetCurrentState").unpack()
+    except GLib.Error:
+        return 2                                # not GNOME, or not up yet
+    spec = {m[0][0]: m for m in monitors}
+    if connector not in spec:
+        return 1
+    if cmd == "listed":
+        return 0
+
+    # cmd == "scale"
+    saved = read(os.path.expanduser("~/.config/monitors.xml"))
+    vendor, product = spec[connector][0][1:3]
+    if f"<product>{product}</product>" in saved and \
+       f"<vendor>{vendor}</vendor>" in saved:
+        print("saved display settings found, scale left alone")
+        return 0
+    want = float(scale)
+    if len(logical) != 2 or any(len(lm[5]) != 1 for lm in logical):
+        return 0
+    out = []
+    for x, y, cur, transform, primary, mons, _ in logical:
+        name = mons[0][0]
+        mode = next(m for m in spec[name][1] if m[6].get("is-current"))
+        if name == connector:
+            if abs(cur - want) < 0.01 or \
+               not any(abs(s - want) < 0.01 for s in mode[5]):
+                return 0
+            if x == 0:                          # not to the right: keep it
+                return 0
+            cur = want
+        out.append((x, y, cur, transform, primary, [(name, mode[0], {})]))
+    call("ApplyMonitorsConfig",
+         GLib.Variant("(uua(iiduba(ssa{sv}))a{sv})", (serial, 1, out, {})))
+    print(f"{connector}: scale {want:g}")
+    return 0
+
+
+def main(card):
+    conf = dict(line.split("=", 1) for line in read(CONF).splitlines()
+                if "=" in line and not line.startswith("#"))
+    scale = conf.get("SCALE", "").strip()
+    base = f"/sys/class/drm/{card}"
+    end = time.monotonic() + 120
+    tries = 0
+    time.sleep(3)
+    while time.monotonic() < end and os.path.isdir(base):
+        path = next((c for c in glob.glob(f"{base}/{card}-*")
+                     if read(c + "/status") == "connected"), None)
+        uid = session_user()
+        if not path or uid is None:
+            time.sleep(2)
+            continue
+        # card3-HDMI-A-1 is HDMI-1 in mutter
+        name = os.path.basename(path).split("-", 1)[1].replace("HDMI-A-", "HDMI-")
+        state = as_user(uid, "listed", name)
+        if state == 0:
+            log(f"{name}: in use by GNOME after {tries} retries")
+            if scale:
+                as_user(uid, "scale", name, scale)
+            return 0
+        if state == 1:
+            if tries == 4:
+                break
+            tries += 1
+            for word, wait in (("off", 3), ("detect", 4)):
+                try:
+                    with open(path + "/status", "w") as f:
+                        f.write(word)
+                except OSError as e:
+                    log(f"{path}: {e}")
+                time.sleep(wait)
+            continue
+        time.sleep(2)
+    log(f"{card}: gave up (unplugged, no monitor, or no GNOME session)")
+    return 0
+
+
+if __name__ == "__main__":
+    if sys.argv[1:2] and sys.argv[1] in ("listed", "scale"):
+        sys.exit(session_main(*sys.argv[1:]))
+    sys.exit(main(sys.argv[1]))

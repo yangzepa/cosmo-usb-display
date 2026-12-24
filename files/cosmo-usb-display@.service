@@ -1,0 +1,6 @@
+[Unit]
+Description=Bring up USB display %I in GNOME
+
+[Service]
+Type=exec
+ExecStart=/usr/local/sbin/cosmo-usb-display %I

@@ -1,0 +1,6 @@
+*.o
+*.mod*
+.*.cmd
+Module.symvers
+modules.order
+driver/gud.ko
