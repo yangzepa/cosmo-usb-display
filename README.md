@@ -23,8 +23,9 @@ Tested on one Cosmo (SSD2092 panel, Debian 13, GNOME 48.7, kernel
 - the monitor works as an extended GNOME desktop, no transfer errors
 - the Pi appears about 17 s after plugging in
 - after a reboot with the Pi attached the desktop comes up on the monitor by itself
+- it also comes back after unplugging and replugging, in about 35 s
 
-Not tested yet: replugging with the installed version, 1920x1080, sleep with the display attached, power draw.
+Not tested yet: 1920x1080, sleep with the display attached, power draw.
 
 Limits: 1920x1080 is the practical maximum. The Cosmo ports are USB 2.0, so it
 suits documents and terminals, not video. The GUD author
